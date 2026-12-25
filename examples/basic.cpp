@@ -11,4 +11,16 @@ int main()
             .help = "remove the last comma",
         },
         {.name = "main.cpp", .text = code});
+
+    std::string_view call = "auto x = compute(a,\n                 b,\n                 c;\n";
+    std::size_t from = call.find("compute");
+
+    ouch::report(
+        {
+            .message = "unclosed call",
+            .labels =
+                {{.offset = from, .length = call.find(';') - from, .message = "never closed"}},
+            .help = "add \")\" after the last argument",
+        },
+        {.name = "main.cpp", .text = call});
 }

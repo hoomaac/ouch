@@ -38,6 +38,24 @@ ouch::report(
 - `ouch::report` prints to stderr with colors.
 - `ouch::render` returns the report as a `std::string` (no colors by default).
 - A `Diagnostic` can have many labels. Offsets and lengths are in bytes.
+- A label can cover many lines:
+
+```
+error: unclosed call
+ --> main.cpp:1:10
+  |
+1 |   auto x = compute(a,
+  |  __________^
+2 | |                  b,
+3 | |                  c;
+  | |__________________^--- never closed
+```
+
+## Change the output
+
+All drawing is in `detail::Renderer` in `include/ouch/ouch.hpp`.
+Each part of the report (header, location, source line, marker, help) is one small method,
+and `run()` calls them in order. To add or remove a part, add or remove a method and its call.
 
 ## Build tests
 
