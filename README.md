@@ -60,5 +60,6 @@ and `run()` calls them in order. To add or remove a part, add or remove a method
 ## Build tests
 
 ```sh
-cmake -S . -B build && cmake --build build && ctest --test-dir build
+cmake --workflow --preset debug   # configure, build and test
+cmake --workflow --preset asan    # same, with address and undefined behavior sanitizers
 ```
