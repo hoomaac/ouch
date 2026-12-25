@@ -56,7 +56,7 @@ int main()
         "3 | function(first, second,);\n"
         "  |                 ^^^^^^--- two\n");
 
-    // Tabs are kept, UTF-8 counts as one column, end of file still gets a marker.
+    // Tabs become 4 spaces, UTF-8 counts as one column, end of file still gets a marker.
     std::string_view tricky = "\tx = \"é\";";
     expect(
         ouch::render(
@@ -68,10 +68,42 @@ int main()
         "error: m\n"
         " --> t:1:9\n"
         "  |\n"
-        "1 | \tx = \"é\";\n"
-        "  | \t       ^\n"
-        "1 | \tx = \"é\";\n"
-        "  | \t        ^\n");
+        "1 |     x = \"é\";\n"
+        "  |            ^\n"
+        "1 |     x = \"é\";\n"
+        "  |             ^\n");
+
+    // A label over many lines.
+    std::string_view call = "auto x = compute(a,\n                 b,\n                 c;\n";
+    std::size_t from = call.find("compute");
+    expect(
+        ouch::render(
+            {.message = "unclosed call",
+             .labels =
+                 {{.offset = from,
+                   .length = call.find(';') - from,
+                   .message = "this call is never closed"}}},
+            {.name = "main.cpp", .text = call}),
+        "error: unclosed call\n"
+        " --> main.cpp:1:10\n"
+        "  |\n"
+        "1 |   auto x = compute(a,\n"
+        "  |  __________^\n"
+        "2 | |                  b,\n"
+        "3 | |                  c;\n"
+        "  | |__________________^--- this call is never closed\n");
+
+    // Windows line breaks: a label on "\r\n" stays on its own line.
+    std::string_view crlf = "ab\r\ncd\r\n";
+    expect(
+        ouch::render(
+            {.message = "m", .labels = {{.offset = crlf.find('\n'), .length = 1}}},
+            {.name = "w", .text = crlf}),
+        "error: m\n"
+        " --> w:1:3\n"
+        "  |\n"
+        "1 | ab\n"
+        "  |   ^\n");
 
     std::println("all tests passed");
 }
