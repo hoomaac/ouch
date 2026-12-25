@@ -94,12 +94,36 @@ inline std::size_t width(std::string_view s)
         }));
 }
 
+inline std::string expand_tabs(std::string_view s)
+{
+    std::string out;
+    for (char c : s)
+    {
+        if (c == '\t')
+        {
+            out += "    ";
+        }
+        else
+        {
+            out += c;
+        }
+    }
+    return out;
+}
+
+// How many columns `s` takes on screen.
+inline std::size_t display_width(std::string_view s)
+{
+    return width(expand_tabs(s));
+}
+
 struct Location
 {
     std::size_t line;            // 1 based
     std::size_t column;          // 1 based, in characters
     std::string_view text;       // the full line, without the line break
-    std::size_t offset_in_line;  // in bytes
+    std::size_t line_start;      // in bytes, from the start of the source
+    std::size_t offset_in_line;  // in bytes, never past the end of `text`
 };
 
 inline Location locate(std::string_view text, std::size_t offset)
@@ -117,95 +141,170 @@ inline Location locate(std::string_view text, std::size_t offset)
     {
         line_text.remove_suffix(1);
     }
-    std::size_t in_line = offset - start;
+    std::size_t in_line = std::min(offset - start, line_text.size());
     return {
         .line = static_cast<std::size_t>(std::ranges::count(text.substr(0, start), '\n')) + 1,
-        .column = width(line_text.substr(0, std::min(in_line, line_text.size()))) + 1,
+        .column = width(line_text.substr(0, in_line)) + 1,
         .text = line_text,
+        .line_start = start,
         .offset_in_line = in_line,
     };
 }
+
+// draws the report piece by piece, each method is one part of the output
+struct Renderer
+{
+    const Source& src;
+    bool color;
+    std::size_t gutter = 1;
+    std::string out = {};
+
+    std::string run(const Diagnostic& diag)
+    {
+        std::vector<Label> labels = diag.labels;
+        std::ranges::sort(labels, {}, &Label::offset);
+        for (const Label& label : labels)
+        {
+            gutter = std::max(gutter, std::to_string(last(label).line).size());
+        }
+
+        header(diag);
+        if (!labels.empty())
+        {
+            location(first(labels.front()));
+            empty_line();
+        }
+        for (const Label& label : labels)
+        {
+            if (first(label).line == last(label).line)
+            {
+                single_line_label(label);
+            }
+            else
+            {
+                multi_line_label(label);
+            }
+        }
+        if (diag.help)
+        {
+            if (!labels.empty())
+            {
+                empty_line();
+            }
+            help(*diag.help);
+        }
+        return out;
+    }
+
+    // error: message
+    void header(const Diagnostic& diag)
+    {
+        out += std::format(
+            "{}{}{}: {}{}{}\n", paint(severity_color(diag.severity)), severity_name(diag.severity),
+            paint(reset), paint(bold), diag.message, paint(reset));
+    }
+
+    //  --> file:line:column
+    void location(const Location& loc)
+    {
+        out += std::format(
+            "{:>{}}{}-->{} {}:{}:{}\n", "", gutter, paint(blue), paint(reset), src.name, loc.line,
+            loc.column);
+    }
+
+    //   |
+    void empty_line()
+    {
+        out += std::format("{:>{}} {}|{}\n", "", gutter, paint(blue), paint(reset));
+    }
+
+    // 15 | function(first, second,);
+    void source_line(const Location& loc, std::string_view prefix)
+    {
+        out += std::format(
+            "{}{:>{}} |{} {}{}{}{}\n", paint(blue), loc.line, gutter, paint(reset), paint(cyan),
+            prefix, paint(reset), expand_tabs(loc.text));
+    }
+
+    //    |        ^^^--- message
+    void marker(std::string_view drawing, std::string_view message)
+    {
+        out += std::format(
+            "{:>{}} {}|{} {}{}", "", gutter, paint(blue), paint(reset), paint(cyan), drawing);
+        if (!message.empty())
+        {
+            out += std::format("--- {}", message);
+        }
+        out += std::format("{}\n", paint(reset));
+    }
+
+    // 3 | function(first, second,);
+    //   |                       ^--- message
+    void single_line_label(const Label& label)
+    {
+        Location loc = first(label);
+        source_line(loc, "");
+        std::size_t pad = display_width(loc.text.substr(0, loc.offset_in_line));
+        std::size_t marks = std::max<std::size_t>(
+            1, display_width(loc.text.substr(loc.offset_in_line, label.length)));
+        marker(std::string(pad, ' ') + std::string(marks, '^'), label.message);
+    }
+
+    // 1 |   auto x = compute(a,
+    //   |  __________^
+    // 2 | |                  b);
+    //   | |___________________^--- message
+    void multi_line_label(const Label& label)
+    {
+        Location start = first(label);
+        Location end = last(label);
+        source_line(start, "  ");
+        marker(" " + underline(start) + "^", "");
+        // prints the whole span for now, might need to cut the middle if spans get huge
+        std::size_t pos = start.line_start;
+        for (std::size_t n = start.line + 1; n < end.line; ++n)
+        {
+            pos = src.text.find('\n', pos) + 1;
+            source_line(locate(src.text, pos), "| ");
+        }
+        source_line(end, "| ");
+        marker("|" + underline(end) + "^", label.message);
+    }
+
+    // help: message
+    void help(std::string_view message)
+    {
+        out += std::format("{}help{}: {}\n", paint(cyan), paint(reset), message);
+    }
+
+    Location first(const Label& label) const
+    {
+        return locate(src.text, label.offset);
+    }
+
+    Location last(const Label& label) const
+    {
+        return locate(src.text, label.offset + std::max<std::size_t>(label.length, 1) - 1);
+    }
+
+    // The "____" from the bar on the left up to the column of `loc`.
+    static std::string underline(const Location& loc)
+    {
+        return std::string(display_width(loc.text.substr(0, loc.offset_in_line)) + 1, '_');
+    }
+
+    std::string_view paint(std::string_view code) const
+    {
+        return color ? code : std::string_view{};
+    }
+};
 
 }  // namespace detail
 
 // Builds the report as a string. Set `color` to add ANSI colors.
 inline std::string render(const Diagnostic& diag, const Source& src, bool color = false)
 {
-    auto paint = [color](std::string_view code)
-    {
-        return color ? code : std::string_view{};
-    };
-    std::string_view r = paint(detail::reset);
-
-    std::string out = std::format(
-        "{}{}{}: {}{}{}\n", paint(detail::severity_color(diag.severity)),
-        detail::severity_name(diag.severity), r, paint(detail::bold), diag.message, r);
-
-    std::vector<Label> labels = diag.labels;
-    std::ranges::sort(labels, {}, &Label::offset);
-
-    std::size_t gutter = 1;
-    for (const Label& label : labels)
-    {
-        auto loc = detail::locate(src.text, label.offset);
-        gutter = std::max(gutter, std::to_string(loc.line).size());
-    }
-
-    std::string_view b = paint(detail::blue);
-    if (!labels.empty())
-    {
-        auto first = detail::locate(src.text, labels.front().offset);
-        out += std::format(
-            "{:>{}}{}-->{} {}:{}:{}\n", "", gutter, b, r, src.name, first.line, first.column);
-        out += std::format("{:>{}} {}|{}\n", "", gutter, b, r);
-    }
-
-    for (const Label& label : labels)
-    {
-        auto loc = detail::locate(src.text, label.offset);
-        out += std::format("{}{:>{}} |{} {}\n", b, loc.line, gutter, r, loc.text);
-
-        // Keep tabs from the source so the marker lines up in any terminal.
-        std::string pad;
-        for (char c : loc.text.substr(0, std::min(loc.offset_in_line, loc.text.size())))
-        {
-            if (c == '\t')
-            {
-                pad += '\t';
-            }
-            else if (!detail::is_continuation(c))
-            {
-                pad += ' ';
-            }
-        }
-
-        // A label that goes past the end of the line stops at the end of the line.
-        std::size_t marked = 1;
-        if (loc.offset_in_line < loc.text.size())
-        {
-            marked = std::max<std::size_t>(
-                1, detail::width(loc.text.substr(loc.offset_in_line, label.length)));
-        }
-
-        out += std::format(
-            "{:>{}} {}|{} {}{}{}", "", gutter, b, r, pad, paint(detail::cyan),
-            std::string(marked, '^'));
-        if (!label.message.empty())
-        {
-            out += std::format("--- {}", label.message);
-        }
-        out += std::format("{}\n", r);
-    }
-
-    if (diag.help)
-    {
-        if (!labels.empty())
-        {
-            out += std::format("{:>{}} {}|{}\n", "", gutter, b, r);
-        }
-        out += std::format("{}help{}: {}\n", paint(detail::cyan), r, *diag.help);
-    }
-    return out;
+    return detail::Renderer{.src = src, .color = color}.run(diag);
 }
 
 // Prints the report to stderr with colors.
