@@ -1,0 +1,42 @@
+---
+BasedOnStyle: Google
+Language: Cpp
+Standard: Latest
+
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 100
+AccessModifierOffset: -4
+
+# Google's include regrouping, and `int* p` / `int& r`.
+IncludeBlocks: Regroup
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReferenceAlignment: Pointer
+
+# Every brace goes on its own line at the owner's column; the body is indented
+# one level past it.
+BreakBeforeBraces: Allman
+IndentCaseLabels: true
+
+# Nothing collapses onto a single line.
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortCompoundRequirementOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLambdasOnASingleLine: None
+AllowShortLoopsOnASingleLine: false
+InsertBraces: true
+
+# Constructor initializers: colon starts its own indented line, every member on
+# its own indented line, commas trailing.
+BreakConstructorInitializers: BeforeColon
+PackConstructorInitializers: Never
+ConstructorInitializerIndentWidth: 4
+
+# When a call's arguments don't fit, break after `(` and indent them one level
+# instead of aligning them under the open paren (keeps lambdas shallow).
+AlignAfterOpenBracket: AlwaysBreak
